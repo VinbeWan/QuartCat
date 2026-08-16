@@ -84,55 +84,108 @@ function runGit(args: string[], run: RunGitOptions): Promise<RunGitResult> {
     let timedOut = false;
     let aborted = false;
 
+    // Idempotent settle: every termination path (timer, abort, error, close)
+    // funnels through here, so cleanup happens exactly once.
+    const finish = (outcome: GitDataError | RunGitResult): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      run.signal?.removeEventListener("abort", onAbort);
+      if (outcome instanceof GitDataError) reject(outcome);
+      else resolve(outcome);
+    };
+
+    // Unified priority classifier for every termination event (§5): caller
+    // abort and own timeout outrank spawn/exit outcomes so a kill racing the
+    // process end is never misreported as git-exit-error.
+    const classifyTermination = (
+      code: number | null,
+      spawnErr?: NodeJS.ErrnoException,
+    ): GitDataError | null => {
+      const trimmed = stderr.trim();
+      if (aborted) {
+        return new GitDataError({
+          code: "aborted",
+          message: "git invocation aborted by caller",
+          command,
+          stderr: trimmed,
+        });
+      }
+      if (timedOut) {
+        return new GitDataError({
+          code: "timeout",
+          message: `git invocation exceeded ${run.timeoutMs ?? DEFAULT_TIMEOUT_MS}ms`,
+          command,
+          stderr: trimmed,
+        });
+      }
+      if (spawnErr) {
+        if (spawnErr.code === "ENOENT") {
+          return new GitDataError({
+            code: "git-not-found",
+            message: "git binary not found on PATH",
+            command,
+            cause: spawnErr,
+          });
+        }
+        return new GitDataError({
+          code: "git-exit-error",
+          message: `git spawn failed: ${spawnErr.message}`,
+          command,
+          cause: spawnErr,
+        });
+      }
+      if (code === 128 && /not a git repository/.test(trimmed)) {
+        return new GitDataError({
+          code: "not-a-repo",
+          message: `not a git repository: ${run.cwd}`,
+          command,
+          exitCode: code,
+          stderr: trimmed,
+        });
+      }
+      if (code !== 0) {
+        return new GitDataError({
+          code: "git-exit-error",
+          message: `git exited with code ${code}: ${trimmed}`,
+          command,
+          exitCode: code,
+          stderr: trimmed,
+        });
+      }
+      return null;
+    };
+
+    const settleTermination = (code: number | null, spawnErr?: NodeJS.ErrnoException): void => {
+      const err = classifyTermination(code, spawnErr);
+      if (err) finish(err);
+      else finish({ stdout, stderr: stderr.trim() });
+    };
+
     const timer = setTimeout(() => {
       timedOut = true;
       child.kill("SIGKILL");
+      settleTermination(null); // reject immediately; do not wait for close (§6)
     }, run.timeoutMs ?? DEFAULT_TIMEOUT_MS);
 
     const onAbort = (): void => {
       aborted = true;
       child.kill("SIGKILL");
+      settleTermination(null); // reject immediately; do not wait for close (§6)
     };
 
     if (run.signal) {
       if (run.signal.aborted) {
-        // ponytail: signal already fired — kill the just-spawned child; close
-        // event below classifies the rejection. Upgrade path: skip spawn.
+        // ponytail: signal already fired — kill the just-spawned child; the
+        // settle path above classifies the rejection. Upgrade path: skip spawn.
         onAbort();
       } else {
         run.signal.addEventListener("abort", onAbort, { once: true });
       }
     }
 
-    const finish = (err: GitDataError | null, result?: RunGitResult): void => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(timer);
-      run.signal?.removeEventListener("abort", onAbort);
-      if (err) reject(err);
-      else resolve(result as RunGitResult);
-    };
-
     child.on("error", (err: NodeJS.ErrnoException) => {
-      if (err.code === "ENOENT") {
-        finish(
-          new GitDataError({
-            code: "git-not-found",
-            message: "git binary not found on PATH",
-            command,
-            cause: err,
-          }),
-        );
-      } else {
-        finish(
-          new GitDataError({
-            code: "git-exit-error",
-            message: `git spawn failed: ${err.message}`,
-            command,
-            cause: err,
-          }),
-        );
-      }
+      settleTermination(null, err);
     });
 
     child.stdout.on("data", (chunk: Buffer) => {
@@ -143,54 +196,7 @@ function runGit(args: string[], run: RunGitOptions): Promise<RunGitResult> {
     });
 
     child.on("close", (code) => {
-      const trimmed = stderr.trim();
-      if (aborted) {
-        finish(
-          new GitDataError({
-            code: "aborted",
-            message: "git invocation aborted by caller",
-            command,
-            stderr: trimmed,
-          }),
-        );
-        return;
-      }
-      if (timedOut) {
-        finish(
-          new GitDataError({
-            code: "timeout",
-            message: `git invocation exceeded ${run.timeoutMs ?? DEFAULT_TIMEOUT_MS}ms`,
-            command,
-            stderr: trimmed,
-          }),
-        );
-        return;
-      }
-      if (code === 128 && /not a git repository/.test(trimmed)) {
-        finish(
-          new GitDataError({
-            code: "not-a-repo",
-            message: `not a git repository: ${run.cwd}`,
-            command,
-            exitCode: code,
-            stderr: trimmed,
-          }),
-        );
-        return;
-      }
-      if (code !== 0) {
-        finish(
-          new GitDataError({
-            code: "git-exit-error",
-            message: `git exited with code ${code}: ${trimmed}`,
-            command,
-            exitCode: code,
-            stderr: trimmed,
-          }),
-        );
-        return;
-      }
-      finish(null, { stdout, stderr: trimmed });
+      settleTermination(code);
     });
   });
 }
