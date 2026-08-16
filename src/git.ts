@@ -95,14 +95,24 @@ function runGit(args: string[], run: RunGitOptions): Promise<RunGitResult> {
       else resolve(outcome);
     };
 
-    // Unified priority classifier for every termination event (§5): caller
-    // abort and own timeout outrank spawn/exit outcomes so a kill racing the
-    // process end is never misreported as git-exit-error.
+    // Unified priority classifier for every termination event, strict §5
+    // classification order: ENOENT (git-not-found) → caller abort → own
+    // timeout → other spawn failure → exit 128 "not a git repository" →
+    // other non-zero exit. A kill racing the process end is never
+    // misreported as git-exit-error.
     const classifyTermination = (
       code: number | null,
       spawnErr?: NodeJS.ErrnoException,
     ): GitDataError | null => {
       const trimmed = stderr.trim();
+      if (spawnErr?.code === "ENOENT") {
+        return new GitDataError({
+          code: "git-not-found",
+          message: "git binary not found on PATH",
+          command,
+          cause: spawnErr,
+        });
+      }
       if (aborted) {
         return new GitDataError({
           code: "aborted",
@@ -120,14 +130,6 @@ function runGit(args: string[], run: RunGitOptions): Promise<RunGitResult> {
         });
       }
       if (spawnErr) {
-        if (spawnErr.code === "ENOENT") {
-          return new GitDataError({
-            code: "git-not-found",
-            message: "git binary not found on PATH",
-            command,
-            cause: spawnErr,
-          });
-        }
         return new GitDataError({
           code: "git-exit-error",
           message: `git spawn failed: ${spawnErr.message}`,
