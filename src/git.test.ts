@@ -9,7 +9,7 @@ import {
   test,
 } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -65,16 +65,30 @@ afterEach(() => {
   }
 });
 
-// Queries inherit process.env (runGit spreads it); NOSYSTEM keeps the host's
-// system git config from perturbing results (§7).
-let savedNosystem: string | undefined;
+// Queries inherit process.env (runGit spreads it) and scaffolding spawns spread
+// it too, so file-wide env isolation shields both from the host's git config
+// (§7): no system config, and global/XDG/HOME all point at an isolated temp
+// dir whose gitconfig is never created — host user.* / commit.gpgsign /
+// core.abbrev etc. cannot perturb results.
+const ENV_KEYS = ["GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "XDG_CONFIG_HOME", "HOME"] as const;
+let savedEnv: Partial<Record<(typeof ENV_KEYS)[number], string | undefined>>;
+let isolatedConfigHome: string;
 beforeAll(() => {
-  savedNosystem = process.env.GIT_CONFIG_NOSYSTEM;
+  savedEnv = {};
+  for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
+  isolatedConfigHome = mkdtempSync(join(tmpdir(), "quartcat-git-home-")); // not in dirs: survives until afterAll
   process.env.GIT_CONFIG_NOSYSTEM = "1";
+  process.env.GIT_CONFIG_GLOBAL = join(isolatedConfigHome, "gitconfig"); // never created → empty global config
+  process.env.XDG_CONFIG_HOME = join(isolatedConfigHome, "xdg");
+  process.env.HOME = isolatedConfigHome;
 });
 afterAll(() => {
-  if (savedNosystem === undefined) delete process.env.GIT_CONFIG_NOSYSTEM;
-  else process.env.GIT_CONFIG_NOSYSTEM = savedNosystem;
+  for (const k of ENV_KEYS) {
+    const v = savedEnv[k];
+    if (v === undefined) delete process.env[k];
+    else process.env[k] = v;
+  }
+  rmSync(isolatedConfigHome, { recursive: true, force: true });
 });
 
 // ---- Suite ------------------------------------------------------------------
@@ -101,31 +115,29 @@ describeGit("git data layer", () => {
     ]);
   });
 
-  test("heatmap: resolved identity equals configured user.email", async () => {
+  test("heatmap: resolved identity equals configured user.email, other authors excluded", async () => {
     const dir = makeRepo();
     commit(dir, "one", "2026-01-01T12:00:00+00:00");
+    commit(dir, "other author", "2026-01-01T13:00:00+00:00", {
+      GIT_AUTHOR_EMAIL: "other@quartcat.local",
+      GIT_AUTHOR_NAME: "Other",
+    });
     const days = await getCommitHeatmap(dir, { sinceDays: 99999 });
+    // bucketed under configured identity only; other-author commit excluded
     expect(days).toEqual([{ date: "2026-01-01", count: 1 }]);
   });
 
   test("heatmap: missing user.email → identity-not-configured", async () => {
     const dir = mkdtempSync(join(tmpdir(), "quartcat-git-test-"));
     dirs.push(dir);
-    git(dir, ["init", "-b", "main"]); // deliberately no user.email config
-    const savedHome = process.env.HOME;
-    process.env.HOME = mkdtempSync(join(tmpdir(), "quartcat-git-home-")); // isolate host global config
-    dirs.push(process.env.HOME);
-    try {
-      const err = await getCommitHeatmap(dir).then(
-        () => null,
-        (e) => e as GitDataError,
-      );
-      expect(err).toBeInstanceOf(GitDataError);
-      expect(err?.code).toBe("identity-not-configured");
-    } finally {
-      if (savedHome === undefined) delete process.env.HOME;
-      else process.env.HOME = savedHome;
-    }
+    // deliberately no local user.email; global/system config isolated file-wide
+    git(dir, ["init", "-b", "main"]);
+    const err = await getCommitHeatmap(dir).then(
+      () => null,
+      (e) => e as GitDataError,
+    );
+    expect(err).toBeInstanceOf(GitDataError);
+    expect(err?.code).toBe("identity-not-configured");
   });
 
   test("heatmap: empty repo → []", async () => {
@@ -230,5 +242,20 @@ describeGit("git data layer", () => {
     );
     expect(err).toBeInstanceOf(GitDataError);
     expect(err?.code).toBe("invalid-input");
+  });
+
+  test("errors: malformed .git/config → git-exit-error", async () => {
+    const dir = makeRepo();
+    commit(dir, "base", "2026-01-01T12:00:00+00:00");
+    appendFileSync(join(dir, ".git", "config"), "\n[broken\n"); // unterminated section header
+    // explicit author keeps resolveAuthor out of the way; git log itself reads
+    // the repo config and dies: exit 128, stderr has no "not a git repository"
+    const err = await getCommitHeatmap(dir, { author: AUTHOR }).then(
+      () => null,
+      (e) => e as GitDataError,
+    );
+    expect(err).toBeInstanceOf(GitDataError);
+    expect(err?.code).toBe("git-exit-error");
+    expect(err?.stderr).toContain("bad config");
   });
 });
