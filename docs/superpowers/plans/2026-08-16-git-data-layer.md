@@ -21,8 +21,8 @@
 - **`GIT_PAGER=cat`** is merged into `env` on every spawn.
 - **Read-only.** No mutating git command outside test scaffolding.
 - **One commit per stage**, in stage order, with the messages given in each stage's final step. Do not amend across stages.
-- Parsing note: git appends `\n` after each log record's format output, so after `split("\0")` each record's first token may carry a leading `\n` — strip it before grouping. Each topology record therefore yields 3 field tokens (hash, subject, refs) after dropping the single trailing `""` artifact; each heatmap record yields 2 (email, iso). Command text matches §4 exactly regardless.
-- `GitDataErrorCode` includes `"identity-not-configured"` in addition to the six runGit-classified codes (§3 requires it; §5 classifies only spawn-level failures in `runGit`). `runGit` has exactly one branch per its six codes; the identity code is raised only by `getCommitHeatmap`.
+- Parsing note: git appends `\n` after each log record's format output, so after `split("\0")` each record's first token may carry a leading `\n` — strip it before grouping. Remove the final token when it is empty or whitespace-only, then group heatmap output by 2 (email, iso) and topology output by 3 (hash, subject, refs). Command text matches §4 exactly regardless.
+- `GitDataErrorCode` includes `"invalid-input"` and `"identity-not-configured"` in addition to the six runGit-classified codes (§3 requires both; §5 classifies only spawn-level failures in `runGit`). `runGit` has exactly one branch per its six codes; the two domain codes are raised before/around queries.
 
 ## File structure after completion
 
@@ -47,10 +47,12 @@ Complete content for this stage (queries are added in Stage 2 — this file must
 
 ```ts
 import { spawn } from "node:child_process";
+import { isAbsolute } from "node:path";
 
 // ---- Error model (§5) -----------------------------------------------------
 
 export type GitDataErrorCode =
+  | "invalid-input" // cwd/options violate the public API contract
   | "git-not-found" // spawn failed with ENOENT: no git binary on PATH
   | "not-a-repo" // git itself reported: not a git repository
   | "git-exit-error" // any other non-zero exit
@@ -101,6 +103,20 @@ interface RunGitResult {
 }
 
 const DEFAULT_TIMEOUT_MS = 5000;
+
+function validateCwd(cwd: string): void {
+  if (!isAbsolute(cwd)) {
+    throw new GitDataError({
+      code: "invalid-input",
+      message: `cwd must be absolute: ${JSON.stringify(cwd)}`,
+      command: "git",
+    });
+  }
+}
+
+function invalidInput(message: string): never {
+  throw new GitDataError({ code: "invalid-input", message, command: "git" });
+}
 
 function runGit(args: string[], run: RunGitOptions): Promise<RunGitResult> {
   const command = `git ${args.join(" ")}`;
@@ -305,7 +321,7 @@ export interface WorktreeOptions {
  * the single trailing "" split artifact. */
 function nulTokens(stdout: string): string[] {
   const tokens = stdout.split("\0");
-  if (tokens.length > 0 && tokens[tokens.length - 1] === "") tokens.pop();
+  if (tokens.length > 0 && tokens[tokens.length - 1]?.trim() === "") tokens.pop();
   return tokens.map((t) => (t.startsWith("\n") ? t.slice(1) : t));
 }
 
@@ -355,8 +371,15 @@ export async function getCommitHeatmap(
   cwd: string,
   opts: HeatmapOptions = {},
 ): Promise<DayCount[]> {
-  const author = opts.author ?? (await resolveAuthor(cwd, opts.signal));
+  validateCwd(cwd);
+  if (opts.author !== undefined && opts.author.trim() === "") {
+    invalidInput("author must not be empty");
+  }
   const days = opts.sinceDays ?? 365;
+  if (!Number.isInteger(days) || days < 1) {
+    invalidInput("sinceDays must be a positive integer");
+  }
+  const author = opts.author ?? (await resolveAuthor(cwd, opts.signal));
   const args = ["log", "--all", "--format=%aE%x00%aI%x00", `--since=${days} days ago`];
   const { stdout } = await runGit(args, { cwd, signal: opts.signal });
   const command = `git ${args.join(" ")}`;
@@ -391,6 +414,11 @@ export async function getTopology(
   cwd: string,
   opts: TopologyOptions = {},
 ): Promise<TopologyEntry[]> {
+  validateCwd(cwd);
+  const limit = opts.limit ?? 50;
+  if (!Number.isInteger(limit) || limit < 1) {
+    invalidInput("limit must be a positive integer");
+  }
   // Unborn branch → [] (§3 contract). rev-parse on a non-repo still exits 128
   // with "not a git repository", which runGit classifies before this branch.
   try {
@@ -405,7 +433,6 @@ export async function getTopology(
     }
     throw err;
   }
-  const limit = opts.limit ?? 50;
   const args = ["log", "--no-color", "-n", String(limit), "--format=%h%x00%s%x00%D%x00"];
   const { stdout } = await runGit(args, { cwd, signal: opts.signal });
   const command = `git ${args.join(" ")}`;
@@ -433,6 +460,7 @@ export async function getWorktrees(
   cwd: string,
   opts: WorktreeOptions = {},
 ): Promise<WorktreeInfo[]> {
+  validateCwd(cwd);
   const args = ["worktree", "list", "--porcelain"];
   const { stdout } = await runGit(args, { cwd, signal: opts.signal });
   const command = `git ${args.join(" ")}`;
@@ -727,7 +755,7 @@ describeGit("git data layer", () => {
     expect(err?.code).toBe("aborted");
   });
 
-  test("errors: git rejects invalid --since date → git-exit-error", async () => {
+  test("errors: invalid sinceDays → invalid-input", async () => {
     const dir = makeRepo();
     commit(dir, "base", "2026-01-01T12:00:00+00:00");
     const err = await getCommitHeatmap(dir, { author: AUTHOR, sinceDays: Number.NaN }).then(
@@ -735,7 +763,7 @@ describeGit("git data layer", () => {
       (e) => e as GitDataError,
     );
     expect(err).toBeInstanceOf(GitDataError);
-    expect(err?.code).toBe("git-exit-error");
+    expect(err?.code).toBe("invalid-input");
   });
 });
 ```

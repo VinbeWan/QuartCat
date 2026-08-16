@@ -200,6 +200,7 @@ One error type travels the whole layer:
 
 ```ts
 type GitDataErrorCode =
+  | "invalid-input"  // cwd/options violate the public API contract
   | "git-not-found"   // spawn failed with ENOENT: no git binary on PATH
   | "not-a-repo"      // git itself reported: not a git repository
   | "git-exit-error"  // any other non-zero exit
@@ -226,7 +227,8 @@ Classification rules, applied in this order by `runGit`:
    `"not-a-repo"`. (128 is git's generic fatal-exit; the stderr pattern is
    what disambiguates.)
 5. Other non-zero exit → `"git-exit-error"` with `exitCode` and `stderr`.
-6. Zero exit but parsing throws → `"parse-error"`, wrapping the parse
+6. Invalid public input → `"invalid-input"`, before spawning any process.
+7. Zero exit but parsing throws → `"parse-error"`, wrapping the parse
    exception as `cause`.
 
 Callers (`Panel` wiring, later) match on `instanceof GitDataError` then
