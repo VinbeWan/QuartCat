@@ -202,3 +202,252 @@ function runGit(args: string[], run: RunGitOptions): Promise<RunGitResult> {
     });
   });
 }
+
+// ---- Result models (§3) ---------------------------------------------------
+
+/** One day of commit activity for the heatmap. */
+export interface DayCount {
+  date: string; // "YYYY-MM-DD", author-local date
+  count: number; // commits that day
+}
+
+/** One row of the current-branch topology (ADR-0003: HEAD's line only). */
+export interface TopologyEntry {
+  hash: string; // abbreviated commit hash (%h)
+  subject: string; // commit subject line (%s)
+  refs: string[]; // decorations on this commit, e.g. ["HEAD -> main", "origin/main"]
+}
+
+/** One linked worktree. */
+export interface WorktreeInfo {
+  path: string; // absolute path of the worktree
+  head: string; // full commit hash it points at
+  branch: string | null; // local branch ref checked out, or null when detached
+  detached: boolean;
+  bare: boolean;
+  prunable: boolean;
+}
+
+// ---- Query options (§3) ---------------------------------------------------
+
+export interface HeatmapOptions {
+  /** Days back from now. Default 365. */
+  sinceDays?: number;
+  /** Override the private-wall identity; omitted means git config user.email. */
+  author?: string;
+  signal?: AbortSignal;
+}
+
+export interface TopologyOptions {
+  /** Max commits to return. Default 50. */
+  limit?: number;
+  signal?: AbortSignal;
+}
+
+export interface WorktreeOptions {
+  signal?: AbortSignal;
+}
+
+// ---- Parsing helpers --------------------------------------------------------
+
+/** Split NUL-separated output, dropping git's per-record "\n" separators and
+ * the single trailing "" split artifact. */
+function nulTokens(stdout: string): string[] {
+  const tokens = stdout.split("\0");
+  if (tokens.length > 0 && tokens[tokens.length - 1]?.trim() === "") tokens.pop();
+  return tokens.map((t) => (t.startsWith("\n") ? t.slice(1) : t));
+}
+
+/** Wrap parser exceptions as parse-error (§5 rule 6). */
+function parse<T>(command: string, fn: () => T): T {
+  try {
+    return fn();
+  } catch (cause) {
+    throw new GitDataError({
+      code: "parse-error",
+      message: `failed to parse output of ${command}: ${cause instanceof Error ? cause.message : String(cause)}`,
+      command,
+      cause,
+    });
+  }
+}
+
+// ---- Heatmap (§4.1) ---------------------------------------------------------
+
+async function resolveAuthor(cwd: string, signal: AbortSignal | undefined): Promise<string> {
+  try {
+    const { stdout } = await runGit(["config", "--get", "user.email"], { cwd, signal });
+    const email = stdout.trim();
+    if (email === "") {
+      throw new GitDataError({
+        code: "identity-not-configured",
+        message: "git config user.email is empty; pass opts.author or configure an identity",
+        command: "git config --get user.email",
+      });
+    }
+    return email;
+  } catch (err) {
+    if (err instanceof GitDataError && err.code === "git-exit-error" && err.exitCode === 1) {
+      throw new GitDataError({
+        code: "identity-not-configured",
+        message: "git config user.email is not set; pass opts.author or configure an identity",
+        command: "git config --get user.email",
+        exitCode: 1,
+        stderr: err.stderr,
+      });
+    }
+    throw err;
+  }
+}
+
+export async function getCommitHeatmap(
+  cwd: string,
+  opts: HeatmapOptions = {},
+): Promise<DayCount[]> {
+  validateCwd(cwd);
+  if (opts.author !== undefined && opts.author.trim() === "") {
+    invalidInput("author must not be empty");
+  }
+  const days = opts.sinceDays ?? 365;
+  if (!Number.isInteger(days) || days < 1) {
+    invalidInput("sinceDays must be a positive integer");
+  }
+  const author = opts.author ?? (await resolveAuthor(cwd, opts.signal));
+  const args = ["log", "--all", "--format=%aE%x00%aI%x00", `--since=${days} days ago`];
+  const { stdout } = await runGit(args, { cwd, signal: opts.signal });
+  const command = `git ${args.join(" ")}`;
+  return parse(command, () => {
+    const tokens = nulTokens(stdout);
+    if (tokens.length % 2 !== 0) {
+      throw new Error(`expected NUL-separated email/date pairs, got ${tokens.length} tokens`);
+    }
+    const buckets = new Map<string, number>();
+    for (let i = 0; i < tokens.length; i += 2) {
+      const email = tokens[i] as string;
+      const iso = tokens[i + 1] as string;
+      if (email !== author) continue; // exact match; never --author=<re>
+      const date = iso.slice(0, 10); // author-local calendar date
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+        throw new Error(`unexpected %aI date: ${JSON.stringify(iso)}`);
+      }
+      buckets.set(date, (buckets.get(date) ?? 0) + 1);
+    }
+    return [...buckets.entries()]
+      .map(([date, count]): DayCount => ({ date, count }))
+      .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  });
+}
+
+// ---- Topology (§4.2) --------------------------------------------------------
+
+const UNBORN_HEAD =
+  /does not have any commits yet|Needed a single revision|ambiguous argument 'HEAD'/;
+
+export async function getTopology(
+  cwd: string,
+  opts: TopologyOptions = {},
+): Promise<TopologyEntry[]> {
+  validateCwd(cwd);
+  const limit = opts.limit ?? 50;
+  if (!Number.isInteger(limit) || limit < 1) {
+    invalidInput("limit must be a positive integer");
+  }
+  // Unborn branch → [] (§3 contract). rev-parse on a non-repo still exits 128
+  // with "not a git repository", which runGit classifies before this branch.
+  try {
+    await runGit(["rev-parse", "--verify", "HEAD"], { cwd, signal: opts.signal });
+  } catch (err) {
+    if (
+      err instanceof GitDataError &&
+      err.code === "git-exit-error" &&
+      UNBORN_HEAD.test(err.stderr)
+    ) {
+      return [];
+    }
+    throw err;
+  }
+  const args = ["log", "--no-color", "-n", String(limit), "--format=%h%x00%s%x00%D%x00"];
+  const { stdout } = await runGit(args, { cwd, signal: opts.signal });
+  const command = `git ${args.join(" ")}`;
+  return parse(command, () => {
+    const tokens = nulTokens(stdout);
+    if (tokens.length % 3 !== 0) {
+      throw new Error(`expected NUL-separated hash/subject/refs triples, got ${tokens.length} tokens`);
+    }
+    const entries: TopologyEntry[] = [];
+    for (let i = 0; i < tokens.length; i += 3) {
+      const refsRaw = tokens[i + 2] as string;
+      entries.push({
+        hash: tokens[i] as string,
+        subject: tokens[i + 1] as string,
+        refs: refsRaw === "" ? [] : refsRaw.split(", "),
+      });
+    }
+    return entries; // git log order is newest-first
+  });
+}
+
+// ---- Worktrees (§4.3) -------------------------------------------------------
+
+export async function getWorktrees(
+  cwd: string,
+  opts: WorktreeOptions = {},
+): Promise<WorktreeInfo[]> {
+  validateCwd(cwd);
+  const args = ["worktree", "list", "--porcelain"];
+  const { stdout } = await runGit(args, { cwd, signal: opts.signal });
+  const command = `git ${args.join(" ")}`;
+  return parse(command, () => {
+    const entries: WorktreeInfo[] = [];
+    for (const record of stdout.trim().split(/\r?\n\r?\n/)) {
+      if (record.trim() === "") continue;
+      let path: string | null = null;
+      let head: string | null = null;
+      let branch: string | null = null;
+      let detached = false;
+      let bare = false;
+      let prunable = false;
+      for (const line of record.split(/\r?\n/)) {
+        const space = line.indexOf(" ");
+        const key = space === -1 ? line : line.slice(0, space);
+        const value = space === -1 ? "" : line.slice(space + 1);
+        switch (key) {
+          case "worktree":
+            path = value;
+            break;
+          case "HEAD":
+            head = value;
+            break;
+          case "branch":
+            branch = value.startsWith("refs/heads/")
+              ? value.slice("refs/heads/".length)
+              : value;
+            break;
+          case "detached":
+            detached = true;
+            break;
+          case "bare":
+            bare = true;
+            break;
+          case "prunable":
+            prunable = true;
+            break;
+          default:
+            break; // unknown keys ignored: forward-compatible (§4.3)
+        }
+      }
+      if (path === null || head === null) {
+        throw new Error(`worktree record missing required keys: ${JSON.stringify(record)}`);
+      }
+      entries.push({
+        path,
+        head,
+        branch: detached ? null : branch,
+        detached,
+        bare,
+        prunable,
+      });
+    }
+    return entries;
+  });
+}
