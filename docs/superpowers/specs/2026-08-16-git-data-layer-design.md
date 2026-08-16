@@ -82,7 +82,7 @@ interface WorktreeInfo {
 interface HeatmapOptions {
   /** Days back from now. Default 365. */
   sinceDays?: number;
-  /** Restrict to one author; string is passed verbatim to --author=. Default: all authors. */
+  /** Override the private-wall identity; omitted means git config user.email. */
   author?: string;
   signal?: AbortSignal;
 }
@@ -101,6 +101,12 @@ function getCommitHeatmap(cwd: string, opts?: HeatmapOptions): Promise<DayCount[
 function getTopology(cwd: string, opts?: TopologyOptions): Promise<TopologyEntry[]>;
 function getWorktrees(cwd: string, opts?: WorktreeOptions): Promise<WorktreeInfo[]>;
 ```
+
+When `author` is omitted, `getCommitHeatmap` first runs
+`git config --get user.email` and uses that exact email as the private-wall
+identity. A missing or empty configured email raises `identity-not-configured`;
+the API never silently changes the default to all authors. Tests may pass an
+explicit author to avoid depending on host configuration.
 
 Result-shape contracts:
 
@@ -121,18 +127,22 @@ so nothing blocks on a TTY.
 ### 4.1 Heatmap
 
 ```
-git log --all --format=%aI --since=<days> days ago [--author=<author>] [-- .]
+git log --all --format=%aE%x00%aI%x00 --since=<days> days ago
 ```
 
-- `%aI` = strict ISO 8601 author date with offset, e.g. `2026-08-16T10:24:00+08:00`.
-- Parse: take `date = line.slice(0, 10)` — the author-local calendar date is
-  the first 10 characters of `%aI` by ISO definition. Bucketing is a
-  `Map<string, number>` keyed on that substring.
+- `%aE` is the canonical author email and `%aI` is the strict ISO 8601 author
+  date with offset, e.g. `2026-08-16T10:24:00+08:00`.
+- Parse NUL-separated pairs and retain only records whose `%aE` exactly equals
+  the resolved identity. Do not use `--author=<email>` as the only filter:
+  Git treats that value as a regular expression.
+- Take `date = authorIso.slice(0, 10)` — the author-local calendar date is the
+  first 10 characters of `%aI` by ISO definition. Bucketing is a `Map<string,
+  number>` keyed on that substring.
 - `--since="<days> days ago"` is git's own relative-date syntax; no date math
   in QuartCat.
 - `--all` because the heatmap answers "how much did I work", which crosses
   branches (ADR-0001 scoping; ADR-0003 keeps *topology* current-branch-only).
-- Output is one date per line; split on `\n`, drop empties.
+- Output is NUL-separated email/date pairs; an empty result is valid.
 
 ### 4.2 Topology
 
@@ -268,8 +278,9 @@ Scaffolding (`src/git.test.ts` or adjacent test file, per-point helpers):
 Coverage per query:
 
 - **Heatmap:** 3 commits across 2 distinct days → exactly 2 `DayCount`s with
-  correct counts and ascending order; `--author` filter excludes
-  other-author commits; empty repo (or no commits in window) → `[]`.
+  correct counts and ascending order; exact configured-author filtering
+  excludes other-author commits; missing `user.email` →
+  `identity-not-configured`; empty repo (or no commits in window) → `[]`.
 - **Topology:** linear history → newest-first entries with non-empty `hash`/
   `subject`; a commit with a branch ref has it in `refs`; unborn branch → `[]`.
 - **Worktrees:** `git worktree add <dir> <branch>` → both entries returned,
@@ -332,7 +343,7 @@ Stages land as separate commits in that order.
 - No state is retained between calls: a module-level `grep` for mutable
   `let`/`Map`/`WeakMap` outside function scope finds none (parsers' local
   `Map`s are fine).
-- Commands match §4 exactly: `--format=%aI` heatmap with `--all`,
+- Commands match §4 exactly: `%aE/%aI` NUL-pair heatmap with `--all`,
   NUL-separated topology format, `--porcelain` worktrees, `GIT_PAGER=cat`
   env on every spawn.
 - Nothing from §8 (caching, TUI imports, commit-detail queries, git writes
