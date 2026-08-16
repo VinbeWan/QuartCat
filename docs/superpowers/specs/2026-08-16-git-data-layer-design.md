@@ -1,7 +1,7 @@
 # Git Data Layer Design
 
 Date: 2026-08-16
-Status: Confirmed design; implementation pending.
+Status: Implemented and verified (2026-08-16).
 
 ## 1. Context
 
@@ -207,6 +207,7 @@ type GitDataErrorCode =
   | "git-exit-error"  // any other non-zero exit
   | "timeout"         // exceeded timeoutMs
   | "aborted"         // caller's AbortSignal fired
+  | "identity-not-configured" // no user.email and no explicit author (§3)
   | "parse-error";    // output not in the documented porcelain/format shape
 
 class GitDataError extends Error {
