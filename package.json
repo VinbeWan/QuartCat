@@ -23,6 +23,7 @@
     "build:plugin": "bun build src/index.ts src/tui.ts --outdir dist --target node --format esm --external @opencode-ai/plugin --external @opencode-ai/plugin/tui --external @opentui/core --external @opentui/solid",
     "build": "bun run clean:dist && bun run build:plugin && tsc --emitDeclarationOnly",
     "typecheck": "tsc --noEmit",
+    "test": "bun test",
     "dev": "bun run build && opencode",
     "prepublishOnly": "bun run build"
   },
