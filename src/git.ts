@@ -73,6 +73,17 @@ function invalidInput(message: string): never {
 function runGit(args: string[], run: RunGitOptions): Promise<RunGitResult> {
   const command = `git ${args.join(" ")}`;
   return new Promise<RunGitResult>((resolve, reject) => {
+    if (run.signal?.aborted) {
+      // Signal already fired before spawn: reject without starting git (§6).
+      reject(
+        new GitDataError({
+          code: "aborted",
+          message: "git invocation aborted by caller",
+          command,
+        }),
+      );
+      return;
+    }
     const child = spawn("git", args, {
       cwd: run.cwd,
       env: { ...process.env, ...run.env, GIT_PAGER: "cat" },
@@ -177,13 +188,8 @@ function runGit(args: string[], run: RunGitOptions): Promise<RunGitResult> {
     };
 
     if (run.signal) {
-      if (run.signal.aborted) {
-        // ponytail: signal already fired — kill the just-spawned child; the
-        // settle path above classifies the rejection. Upgrade path: skip spawn.
-        onAbort();
-      } else {
-        run.signal.addEventListener("abort", onAbort, { once: true });
-      }
+      // Pre-aborted signals are handled above, before spawn.
+      run.signal.addEventListener("abort", onAbort, { once: true });
     }
 
     child.on("error", (err: NodeJS.ErrnoException) => {
@@ -275,6 +281,10 @@ function parse<T>(command: string, fn: () => T): T {
 // ---- Heatmap (§4.1) ---------------------------------------------------------
 
 async function resolveAuthor(cwd: string, signal: AbortSignal | undefined): Promise<string> {
+  // Repo availability first: outside a repo `git config --get user.email`
+  // exits 1 (no such key), which would be misclassified below as
+  // identity-not-configured. rev-parse lets runGit surface not-a-repo (§5.4).
+  await runGit(["rev-parse", "--git-dir"], { cwd, signal });
   try {
     const { stdout } = await runGit(["config", "--get", "user.email"], { cwd, signal });
     const email = stdout.trim();

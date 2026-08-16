@@ -41,7 +41,7 @@ package.json      — modified. Adds "test": "bun test" to scripts.
 **Files:**
 - Create: `src/git.ts`
 
-- [ ] **Step 1: Write `src/git.ts`**
+- [x] **Step 1: Write `src/git.ts`**
 
 Complete content for this stage (queries are added in Stage 2 — this file must compile standalone):
 
@@ -244,14 +244,14 @@ function runGit(args: string[], run: RunGitOptions): Promise<RunGitResult> {
 }
 ```
 
-- [ ] **Step 2: Typecheck**
+- [x] **Step 2: Typecheck**
 
 Run: `bun run typecheck`
 Expected: exit 0, no errors (an unused-file warning must not appear; `runGit` being referenced only later is fine because Stage 2 lands next and `tsc --noEmit` does not flag unused private functions in a module with exports).
 
 If `runGit` is flagged unused, add the Stage 2 exports in the same working tree before committing — the commit boundary is a convention, not a reason to land a red commit.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```powershell
 git add src/git.ts
@@ -267,7 +267,7 @@ git commit -m "feat: git spawn runner with structured GitDataError"
 **Files:**
 - Modify: `src/git.ts`
 
-- [ ] **Step 1: Append the following to `src/git.ts`** (after the runner section)
+- [x] **Step 1: Append the following to `src/git.ts`** (after the runner section)
 
 ```ts
 // ---- Result models (§3) ---------------------------------------------------
@@ -520,12 +520,12 @@ export async function getWorktrees(
 }
 ```
 
-- [ ] **Step 2: Typecheck**
+- [x] **Step 2: Typecheck**
 
 Run: `bun run typecheck`
 Expected: exit 0.
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```powershell
 git add src/git.ts
@@ -541,7 +541,7 @@ git commit -m "feat: heatmap, topology, and worktree queries on git data layer"
 **Files:**
 - Create: `src/git.test.ts`
 
-- [ ] **Step 1: Write `src/git.test.ts`**
+- [x] **Step 1: Write `src/git.test.ts`**
 
 Complete file. Real repos via `spawnSync` scaffolding (test files are exempt from the single-`child_process`-importer rule per §10). Deterministic dates via `GIT_AUTHOR_DATE`/`GIT_COMMITTER_DATE`. `GIT_CONFIG_NOSYSTEM=1` on every scaffolding spawn and (via `process.env`, which `runGit` spreads) on every query.
 
@@ -768,14 +768,14 @@ describeGit("git data layer", () => {
 });
 ```
 
-Coverage mapping to §7: heatmap bucketing+ordering+exact-author (test 1), resolved identity (test 2), identity-not-configured (test 3), empty repo `[]` (test 4), topology order/hash/subject (test 5), refs decoration (test 6), unborn `[]` (test 7), worktree add + branch stripping (test 8), detached (test 9), not-a-repo (test 10), aborted (test 11), git-exit-error (test 12). `git-not-found`/`timeout`/`parse-error` are classified-only codes per §7 — not forced into CI.
+Coverage mapping to §7 (14 tests as landed): heatmap bucketing+ordering+exact-author (test 1), resolved identity excluding other-author commits (test 2), identity-not-configured (test 3), non-repo without explicit author → not-a-repo (test 4), empty repo `[]` (test 5), topology order/hash/subject (test 6), refs decoration (test 7), unborn `[]` (test 8), worktree add + branch stripping + space-in-path (test 9), detached (test 10), not-a-repo (test 11), aborted (test 12), invalid sinceDays → invalid-input (test 13), malformed .git/config → git-exit-error (test 14). `git-not-found`/`timeout`/`parse-error` are classified-only codes per §7 — not forced into CI.
 
-- [ ] **Step 2: Run the suite**
+- [x] **Step 2: Run the suite**
 
 Run: `bun test`
-Expected: exit 0; 12 tests pass (or all skip with a warning if no git binary — acceptable per §7, but CI/dev machines here have git).
+Expected: exit 0; 14 tests pass (or all skip with a warning if no git binary — acceptable per §7, but CI/dev machines here have git).
 
-- [ ] **Step 3: Commit**
+- [x] **Step 3: Commit**
 
 ```powershell
 git add src/git.test.ts
@@ -791,7 +791,7 @@ git commit -m "test: real-temp-repo suite for git data layer"
 **Files:**
 - Modify: `package.json`
 
-- [ ] **Step 1: Add the test script**
+- [x] **Step 1: Add the test script**
 
 In `package.json` `scripts`, add immediately after the `"typecheck"` entry:
 
@@ -799,7 +799,7 @@ In `package.json` `scripts`, add immediately after the `"typecheck"` entry:
       "test": "bun test",
 ```
 
-- [ ] **Step 2: Run the full validation gate**
+- [x] **Step 2: Run the full validation gate**
 
 Run, in order:
 
@@ -811,7 +811,7 @@ bun run build
 
 Expected: all three exit 0. `bun run build` already runs `clean:dist && build:plugin && tsc --emitDeclarationOnly`; `src/git.ts` compiles standalone under `tsc` and is bundled only if imported (§9 stage 4) — no change to `build:plugin` entrypoints.
 
-- [ ] **Step 3: Acceptance grep checks (§10)**
+- [x] **Step 3: Acceptance grep checks (§10)**
 
 Run each and expect no output (exit 1 from grep = pass):
 
@@ -827,7 +827,7 @@ And expect a match (present on every spawn):
 rg "GIT_PAGER" src/git.ts
 ```
 
-- [ ] **Step 4: Commit**
+- [x] **Step 4: Commit**
 
 ```powershell
 git add package.json

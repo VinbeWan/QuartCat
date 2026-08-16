@@ -53,6 +53,12 @@ function commit(dir: string, message: string, authorIso: string, env: NodeJS.Pro
   writeFileSync(join(dir, `${counter++}.txt`), message);
   git(dir, ["add", "-A"]);
   git(dir, ["commit", "-m", message], {
+    // Explicit identity on every commit: never inherits host/repo config.
+    // Caller env is spread last so other-author overrides win.
+    GIT_AUTHOR_NAME: NAME,
+    GIT_AUTHOR_EMAIL: AUTHOR,
+    GIT_COMMITTER_NAME: NAME,
+    GIT_COMMITTER_EMAIL: AUTHOR,
     GIT_AUTHOR_DATE: authorIso,
     GIT_COMMITTER_DATE: authorIso,
     ...env,
@@ -66,17 +72,38 @@ afterEach(() => {
 });
 
 // Queries inherit process.env (runGit spreads it) and scaffolding spawns spread
-// it too, so file-wide env isolation shields both from the host's git config
-// (§7): no system config, and global/XDG/HOME all point at an isolated temp
-// dir whose gitconfig is never created — host user.* / commit.gpgsign /
-// core.abbrev etc. cannot perturb results.
-const ENV_KEYS = ["GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "XDG_CONFIG_HOME", "HOME"] as const;
+// it too, so file-wide env isolation shields both from the host's git state
+// (§7). Two groups:
+// - CLEARED_KEYS: host contamination we delete for the suite's duration —
+//   GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE would redirect every spawn at a
+//   foreign repo; GIT_AUTHOR_*/GIT_COMMITTER_* would override repo-local
+//   identity; GIT_CONFIG_COUNT/KEY_*/VALUE_*/PARAMETERS inject inline config.
+// - SET_KEYS: isolation knobs we point at an isolated temp dir whose gitconfig
+//   is never created — host user.* / commit.gpgsign / core.abbrev etc. cannot
+//   perturb results.
+// All are saved in beforeAll and restored verbatim in afterAll.
+const CLEARED_KEYS = [
+  "GIT_DIR",
+  "GIT_WORK_TREE",
+  "GIT_INDEX_FILE",
+  "GIT_AUTHOR_EMAIL",
+  "GIT_AUTHOR_NAME",
+  "GIT_COMMITTER_EMAIL",
+  "GIT_COMMITTER_NAME",
+  "GIT_CONFIG_COUNT",
+  "GIT_CONFIG_KEY_0",
+  "GIT_CONFIG_VALUE_0",
+  "GIT_CONFIG_PARAMETERS",
+] as const;
+const SET_KEYS = ["GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL", "XDG_CONFIG_HOME", "HOME"] as const;
+const ENV_KEYS = [...CLEARED_KEYS, ...SET_KEYS] as const;
 let savedEnv: Partial<Record<(typeof ENV_KEYS)[number], string | undefined>>;
 let isolatedConfigHome: string;
 beforeAll(() => {
   savedEnv = {};
   for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
   isolatedConfigHome = mkdtempSync(join(tmpdir(), "quartcat-git-home-")); // not in dirs: survives until afterAll
+  for (const k of CLEARED_KEYS) delete process.env[k];
   process.env.GIT_CONFIG_NOSYSTEM = "1";
   process.env.GIT_CONFIG_GLOBAL = join(isolatedConfigHome, "gitconfig"); // never created → empty global config
   process.env.XDG_CONFIG_HOME = join(isolatedConfigHome, "xdg");
@@ -138,6 +165,17 @@ describeGit("git data layer", () => {
     );
     expect(err).toBeInstanceOf(GitDataError);
     expect(err?.code).toBe("identity-not-configured");
+  });
+
+  test("heatmap: non-repo without explicit author → not-a-repo (not identity-not-configured)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "quartcat-git-test-"));
+    dirs.push(dir); // plain temp dir, never git-init'd
+    const err = await getCommitHeatmap(dir).then(
+      () => null,
+      (e) => e as GitDataError,
+    );
+    expect(err).toBeInstanceOf(GitDataError);
+    expect(err?.code).toBe("not-a-repo");
   });
 
   test("heatmap: empty repo → []", async () => {
