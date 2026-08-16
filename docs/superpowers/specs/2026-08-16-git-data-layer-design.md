@@ -158,8 +158,9 @@ Format fields, NUL-separated (`%x00`):
 | subject | `%s` | subject line                |
 | refs  | `%D`  | ref names, comma-separated  |
 
-Each record contributes **four** NUL tokens (trailing `%x00`), so flat
-splitting on `\0` and grouping by 4 is the whole parser — no regex against
+Each record contributes three field tokens (hash, subject, refs) followed by
+git's record-separating newline; after removing the trailing whitespace token,
+flat splitting on `\0` and grouping by 3 is the whole parser — no regex against
 human text, immune to subjects containing parentheses, commas, or `%`.
 
 - `refs` parses from `%D` by splitting on `", "` (git's decorator separator),
