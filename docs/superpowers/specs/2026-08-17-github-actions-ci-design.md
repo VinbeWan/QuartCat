@@ -22,7 +22,7 @@ caching. The workflow is the quality gate; everything else is out of scope
 ```
 Repo root
 ├── .github/workflows/ci.yml   single workflow, single job "CI"
-├── bun.lock                   committed text lockfile (new)
+├── bun.lock                   committed binary lockfile (new)
 └── package.json               gains "packageManager": "bun@1.3.14"
 ```
 
