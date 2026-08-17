@@ -269,10 +269,10 @@ Expected: removal succeeds; `git status --short` prints nothing — no `protecti
 
 Confirm clean start: `git status --short` prints nothing; `bun install --frozen-lockfile` exits 0 without touching `bun.lock`.
 
-Break it on purpose: in `package.json`, change `"typescript": "^5.7.0"` to `"typescript": "^5.8.0"` and **do not** regenerate the lockfile.
+Break it on purpose: in `package.json`, change `"typescript": "^5.7.0"` to `"typescript": ">=5.8.0 <5.9.0"` and **do not** regenerate the lockfile. The edited range must **exclude** the locked entry (`typescript@5.9.3`): bun re-resolves in memory and exits 0 whenever the lockfile still satisfies the new range (e.g. `^5.8.0` still matches 5.9.3, so it does not fail), and only an excluding range trips `--frozen-lockfile`.
 
 Run: `bun install --frozen-lockfile`
-Expected: non-zero exit with a lockfile-out-of-date error (this is the exact failure a drifting PR will hit in CI, §8).
+Expected: non-zero exit with `error: lockfile had changes, but lockfile is frozen` (this is the exact failure a drifting PR will hit in CI, §8). Verified 2026-08-17 with the equivalent excluding edit `"typescript": "5.8.3"`: exit 1 with that error, `bun.lock` untouched.
 
 Revert and re-prove:
 
