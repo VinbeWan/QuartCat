@@ -49,12 +49,12 @@ main branch protection (classic)      — remote-only GitHub settings via REST A
 - Consumes: local Bun 1.3.14 (verified in Step 1).
 - Produces: committed `bun.lock` — Task 2's `bun install --frozen-lockfile` (local and in the workflow) reads it; the `"bun@1.3.14"` pin string that Task 2's `bun-version` must match.
 
-- [ ] **Step 1: Verify the local Bun pin matches the spec**
+- [x] **Step 1: Verify the local Bun pin matches the spec**
 
 Run: `bun --version`
 Expected: `1.3.14`. Any other version → stop; install Bun 1.3.14 first (the generated lockfile format and the workflow pin must agree, §6).
 
-- [ ] **Step 2: Add the `packageManager` field to `package.json`**
+- [x] **Step 2: Add the `packageManager` field to `package.json`**
 
 Insert one line immediately after `"type": "module",` so the block reads:
 
@@ -66,22 +66,22 @@ Insert one line immediately after `"type": "module",` so the block reads:
 
 No other `package.json` changes in this task.
 
-- [ ] **Step 3: Generate `bun.lock`**
+- [x] **Step 3: Generate `bun.lock`**
 
 Run: `bun install`
 Expected: exit 0; output ends with `Saved lockfile` (or lockfile written silently); `bun.lock` now exists in the repo root and `git status --short` shows ` M package.json` and `?? bun.lock`.
 
-- [ ] **Step 4: Prove the frozen install is reproducible (§9.1 half)**
+- [x] **Step 4: Prove the frozen install is reproducible (§9.1 half)**
 
 Run: `bun install --frozen-lockfile`
 Expected: exit 0. Run `git status --short` again: no further modifications — `bun.lock` was not rewritten.
 
-- [ ] **Step 5: Sanity typecheck**
+- [x] **Step 5: Sanity typecheck**
 
 Run: `bun run typecheck`
 Expected: exit 0 (the `packageManager` field is inert for `tsc`, but this catches a malformed JSON edit).
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```powershell
 git add package.json bun.lock
@@ -99,7 +99,7 @@ git commit -m "chore: pin Bun 1.3.14 via packageManager and commit bun.lock"
 - Consumes: Task 1's committed `bun.lock` (the workflow's `bun install --frozen-lockfile` step reads it).
 - Produces: check run context `CI` — the exact string Task 3 puts in `required_status_checks.contexts`; the workflow file that Task 4 dispatches against `main`.
 
-- [ ] **Step 1: Create the workflow file**
+- [x] **Step 1: Create the workflow file**
 
 Create `.github/workflows/ci.yml` with exactly this content (spec §3, verbatim — including the unquoted `on:` and the literal `${{ }}` expressions):
 
@@ -135,12 +135,12 @@ jobs:
       - run: bun run build
 ```
 
-- [ ] **Step 2: Validate YAML syntax**
+- [x] **Step 2: Validate YAML syntax**
 
 Run: `bunx js-yaml .github/workflows/ci.yml`
 Expected: exit 0; the parsed document printed to stdout, no `YAMLException`. (Syntax check only — js-yaml's YAML 1.1 schema renders the `on:` key as boolean `true`; GitHub Actions parses YAML 1.2, where it is the string `on`. Do not "fix" the file to please js-yaml.)
 
-- [ ] **Step 3: Verify the pinned action tags exist**
+- [x] **Step 3: Verify the pinned action tags exist**
 
 Run:
 
@@ -151,7 +151,7 @@ git ls-remote https://github.com/oven-sh/setup-bun refs/tags/v2
 
 Expected: each prints one line `<sha>\trefs/tags/vN`; both exit 0. A missing tag means a typo in the file — fix Step 1's content, not the tag.
 
-- [ ] **Step 4: Rehearse the workflow's run steps locally, in order**
+- [x] **Step 4: Rehearse the workflow's run steps locally, in order**
 
 Run, in order:
 
@@ -164,7 +164,7 @@ bun run build
 
 Expected: all four exit 0 — these are the exact commands the runner executes (the final `bun run build` leaves `dist/` rebuilt, which is gitignored). If any fails locally it fails in CI; fix before committing.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```powershell
 git add .github/workflows/ci.yml
@@ -183,7 +183,7 @@ git commit -m "ci: add GitHub Actions workflow running install, typecheck, test,
 - Consumes: check context name `CI` from Task 2; all local `main` commits (Tasks 1–2 and the plan document commit `docs: plan GitHub Actions CI`) pushed in Step 2, before the gate goes live.
 - Produces: remote protection settings Task 4 verifies end-to-end (PR gate, admin push rejection).
 
-- [ ] **Step 1: Confirm GitHub API authentication**
+- [x] **Step 1: Confirm GitHub API authentication**
 
 Run: `gh auth status`
 Expected: `Logged in to github.com account VinbeWan`, `Active account: true`. Then:
@@ -191,12 +191,12 @@ Expected: `Logged in to github.com account VinbeWan`, `Active account: true`. Th
 Run: `gh api repos/VinbeWan/QuartCat --jq .permissions`
 Expected: `{"admin":true,"maintain":true,"push":true,...}` — `admin: true` is mandatory; the protection endpoints reject non-admins with 403/404. If unauthenticated, run `gh auth login` first. The token stays in the gh keyring; it is never written to a repo file.
 
-- [ ] **Step 2: Push all local `main` commits before the gate exists**
+- [x] **Step 2: Push all local `main` commits before the gate exists**
 
 Run: `git push origin main`
 Expected: `main -> main` updated on origin; no rejection. This must complete now — after Step 4 the same push is rejected by `enforce_admins` + required PR reviews (§9.5), which is exactly what Task 4 Step 5 will prove.
 
-- [ ] **Step 3: Write the protection payload outside the repo**
+- [x] **Step 3: Write the protection payload outside the repo**
 
 ```powershell
 @'
@@ -222,12 +222,12 @@ Expected: `main -> main` updated on origin; no rejection. This must complete now
 
 (ASCII encoding, not `utf8` — PS 5.1's utf8 emits a BOM that the REST API body may not tolerate.) Verify the file landed outside the repo: `git status --short` shows nothing new.
 
-- [ ] **Step 4: Apply the protection**
+- [x] **Step 4: Apply the protection**
 
 Run: `gh api -X PUT repos/VinbeWan/QuartCat/branches/main/protection --input "$env:TEMP\quartcat-protection.json"`
 Expected: HTTP 200 with a JSON body echoing the rules (`"required_status_checks"`, `"enforce_admins"`, …). A `403`/`404` means Step 1's admin check was wrong; a `422` means the payload was malformed — fix `protection.json`, never the endpoint.
 
-- [ ] **Step 5: Verify the applied settings (§7 acceptance evidence)**
+- [x] **Step 5: Verify the applied settings (§7 acceptance evidence)**
 
 Run:
 
@@ -244,7 +244,7 @@ Expected exactly:
 Run: `gh api repos/VinbeWan/QuartCat/branches/main/protection/required_status_checks --jq '{strict, contexts}'`
 Expected: `{"strict":true,"contexts":["CI"]}`.
 
-- [ ] **Step 6: Delete the transient payload**
+- [x] **Step 6: Delete the transient payload**
 
 ```powershell
 Remove-Item "$env:TEMP\quartcat-protection.json"
@@ -265,7 +265,7 @@ Expected: removal succeeds; `git status --short` prints nothing — no `protecti
 - Consumes: everything from Tasks 1–3.
 - Produces: the §9 pass/fail record; the live system.
 
-- [ ] **Step 1: §9.1 — lockfile drift proof (negative test)**
+- [x] **Step 1: §9.1 — lockfile drift proof (negative test)**
 
 Confirm clean start: `git status --short` prints nothing; `bun install --frozen-lockfile` exits 0 without touching `bun.lock`.
 
@@ -283,7 +283,7 @@ bun install --frozen-lockfile
 
 Expected: exit 0.
 
-- [ ] **Step 2: §9.2 — dispatch run on the feature branch goes green**
+- [x] **Step 2: §9.2 — dispatch run on the feature branch goes green**
 
 ```powershell
 gh workflow run ci.yml --ref feat/git-data-layer
@@ -294,7 +294,7 @@ gh run view $runId --log | Select-String "bun install --frozen-lockfile|bun run 
 
 Expected: `gh run watch` exits 0 (`completed`/`success`); the log grep shows all four commands in order on the `ubuntu-latest` runner under the `CI` job. After the feature PR merges, the same workflow's `push` trigger validates `main`.
 
-- [ ] **Step 3: §9.3 — PR gate proof with a deliberate type error**
+- [x] **Step 3: §9.3 — PR gate proof with a deliberate type error**
 
 ```powershell
 git switch -c ci-gate-proof
@@ -327,12 +327,12 @@ git switch main
 git branch -D ci-gate-proof
 ```
 
-- [ ] **Step 4: §9.4 — protection echo on the live repo**
+- [x] **Step 4: §9.4 — protection echo on the live repo**
 
 Re-run Task 3 Step 5's two `gh api` GET commands.
 Expected: identical output (`"contexts":["CI"]`, `"strict":true`, `"approvals":1`, `"enforce_admins":true`, `"linear":true`, `"conversation_resolution":true`, force-push/deletion disabled). The scripted evidence for conversation resolution and linear history is this payload echo (`required_conversation_resolution.enabled` / `required_linear_history.enabled`); a live unresolved-thread block additionally requires a second reviewer account and is confirmed by the disabled merge button on the repo's PR page.
 
-- [ ] **Step 5: §9.5 — admin push rejection proof**
+- [x] **Step 5: §9.5 — admin push rejection proof**
 
 ```powershell
 git checkout main
@@ -348,7 +348,7 @@ Cleanup (mandatory, exactly this):
 git reset --hard HEAD~1
 ```
 
-- [ ] **Step 6: Final state**
+- [x] **Step 6: Final state**
 
 ```powershell
 git status --short
@@ -365,3 +365,5 @@ Expected: clean tree; `feat/git-data-layer` equals `origin/feat/git-data-layer`,
 - Three new commits in task order: `chore: pin Bun 1.3.14 via packageManager and commit bun.lock`, `ci: add GitHub Actions workflow running install, typecheck, test, build` (plus the pre-existing `docs: plan GitHub Actions CI`), all pushed before protection applied.
 - §9 acceptance: (1) lockfile drift fails frozen install, (2) feature-branch dispatch run green with all four commands logged (then main push validates after merge), (3) PR gate fails red and blocks merge, green re-run still blocks without approval, superseded run cancelled, (4) protection GETs echo the §7 payload field-for-field, (5) admin direct push rejected. All five pass = system live.
 - No `protection.json`, tokens, or secrets anywhere in the repo or its history.
+
+**Status 2026-08-17: all Tasks 1–4 executed and all Done criteria met** — §9 acceptance 1–5 passed; protection live on `main`; PR #1 CI green.
