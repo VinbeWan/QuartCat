@@ -55,6 +55,7 @@ Do not fabricate commands — verify they exist in `package.json` before running
 - Repository owner works solo: do not use pull requests for routine feature
   integration or require self-approval.
 - Use `feat/*` branches/worktrees for isolated feature testing; after local
-  CI passes, integrate the completed feature directly into `main`.
+  CI and the feature branch's GitHub Actions check pass, integrate the
+  completed feature directly into `main` without a pull request.
 - After integration and verification, close/delete the feature test branch and
   worktree. Keep GitHub Actions as post-push verification for `main`.
