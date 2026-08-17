@@ -49,3 +49,12 @@ Do not fabricate commands — verify they exist in `package.json` before running
 - upstream opencode is the reference, not a competitor UI. Match its TUI
   conventions where QuartCat shares surface area; diverge only where adding
   the missing feature.
+
+## Integration workflow
+
+- Repository owner works solo: do not use pull requests for routine feature
+  integration or require self-approval.
+- Use `feat/*` branches/worktrees for isolated feature testing; after local
+  CI passes, integrate the completed feature directly into `main`.
+- After integration and verification, close/delete the feature test branch and
+  worktree. Keep GitHub Actions as post-push verification for `main`.
