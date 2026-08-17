@@ -283,16 +283,16 @@ bun install --frozen-lockfile
 
 Expected: exit 0.
 
-- [ ] **Step 2: §9.2 — dispatch run on main goes green**
+- [ ] **Step 2: §9.2 — dispatch run on the feature branch goes green**
 
 ```powershell
-gh workflow run ci.yml --ref main
-$runId = gh run list --workflow ci.yml --limit 1 --json databaseId --jq '.[0].databaseId'
+gh workflow run ci.yml --ref feat/git-data-layer
+$runId = gh run list --workflow ci.yml --branch feat/git-data-layer --limit 1 --json databaseId --jq '.[0].databaseId'
 gh run watch $runId --exit-status
 gh run view $runId --log | Select-String "bun install --frozen-lockfile|bun run typecheck|bun test|bun run build"
 ```
 
-Expected: `gh run watch` exits 0 (`completed`/`success`); the log grep shows all four commands in order on the `ubuntu-latest` runner under the `CI` job.
+Expected: `gh run watch` exits 0 (`completed`/`success`); the log grep shows all four commands in order on the `ubuntu-latest` runner under the `CI` job. After the feature PR merges, the same workflow's `push` trigger validates `main`.
 
 - [ ] **Step 3: §9.3 — PR gate proof with a deliberate type error**
 
@@ -356,12 +356,12 @@ git log --oneline -3
 git fetch origin; git status -sb
 ```
 
-Expected: clean tree; log shows (newest first) `ci: add GitHub Actions workflow ...`, `chore: pin Bun 1.3.14 ...`, `docs: plan GitHub Actions CI`; local `main` equals `origin/main` with no stray branches (`git branch` lists only `main`).
+Expected: clean tree; `feat/git-data-layer` equals `origin/feat/git-data-layer`, `main` equals `origin/main`, and the throwaway `ci-gate-proof` branch is deleted. The feature branch remains available for PR review; no protection payload or test artifact remains.
 
 ---
 
 ## Done criteria
 
 - Three new commits in task order: `chore: pin Bun 1.3.14 via packageManager and commit bun.lock`, `ci: add GitHub Actions workflow running install, typecheck, test, build` (plus the pre-existing `docs: plan GitHub Actions CI`), all pushed before protection applied.
-- §9 acceptance: (1) lockfile drift fails frozen install, (2) dispatch run green with all four commands logged, (3) PR gate fails red and blocks merge, green re-run still blocks without approval, superseded run cancelled, (4) protection GETs echo the §7 payload field-for-field, (5) admin direct push rejected. All five pass = system live.
+- §9 acceptance: (1) lockfile drift fails frozen install, (2) feature-branch dispatch run green with all four commands logged (then main push validates after merge), (3) PR gate fails red and blocks merge, green re-run still blocks without approval, superseded run cancelled, (4) protection GETs echo the §7 payload field-for-field, (5) admin direct push rejected. All five pass = system live.
 - No `protection.json`, tokens, or secrets anywhere in the repo or its history.
