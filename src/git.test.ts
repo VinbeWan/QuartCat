@@ -156,6 +156,17 @@ describeGit("git data layer", () => {
     expect(days).toEqual([{ date: "2026-01-01", count: 1 }]);
   });
 
+  test("heatmap: author override trimmed before exact match", async () => {
+    const dir = makeRepo();
+    commit(dir, "one", "2026-01-01T12:00:00+00:00");
+    // padded real identity matches after trim
+    const days = await getCommitHeatmap(dir, { author: `  ${AUTHOR}  `, sinceDays: 99999 });
+    expect(days).toEqual([{ date: "2026-01-01", count: 1 }]);
+    // padded different identity still matches nothing
+    const none = await getCommitHeatmap(dir, { author: ` other@quartcat.local `, sinceDays: 99999 });
+    expect(none).toEqual([]);
+  });
+
   test("heatmap: missing user.email → identity-not-configured", async () => {
     const dir = mkdtempSync(join(tmpdir(), "quartcat-git-test-"));
     dirs.push(dir);
@@ -234,6 +245,18 @@ describeGit("git data layer", () => {
     expect(feature).toBeDefined();
     expect(feature?.path.includes(" ")).toBe(true); // space survives porcelain
     expect(feature?.head).toMatch(/^[0-9a-f]{40}$/);
+  });
+
+  test("worktrees: bare repo → single bare entry, empty head, not detached", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "quartcat-git-test-"));
+    dirs.push(dir);
+    git(dir, ["init", "--bare"]); // porcelain record: "worktree <path>\nbare\n", no HEAD line
+    const entries = await getWorktrees(dir);
+    expect(entries.length).toBe(1);
+    expect(entries[0]?.bare).toBe(true);
+    expect(entries[0]?.head).toBe("");
+    expect(entries[0]?.detached).toBe(false);
+    expect(entries[0]?.branch).toBeNull();
   });
 
   test("worktrees: detached worktree → detached true, branch null", async () => {

@@ -86,7 +86,9 @@ function runGit(args: string[], run: RunGitOptions): Promise<RunGitResult> {
     }
     const child = spawn("git", args, {
       cwd: run.cwd,
-      env: { ...process.env, ...run.env, GIT_PAGER: "cat" },
+      // LC_ALL=C is forced after caller env so it cannot be overridden:
+      // not-a-repo / unborn-HEAD classification matches on English stderr.
+      env: { ...process.env, ...run.env, GIT_PAGER: "cat", LC_ALL: "C" },
     });
 
     // Multibyte UTF-8 sequences (e.g. CJK commit subjects) can be split across
@@ -179,6 +181,10 @@ function runGit(args: string[], run: RunGitOptions): Promise<RunGitResult> {
     };
 
     const timer = setTimeout(() => {
+      // Process already exited (close event imminent): let close settle it
+      // with the real exit code instead of misreporting a completed run as a
+      // timeout.
+      if (child.exitCode !== null || child.signalCode !== null) return;
       timedOut = true;
       child.kill("SIGKILL");
       settleTermination(null); // reject immediately; do not wait for close (§6)
@@ -318,14 +324,16 @@ export async function getCommitHeatmap(
   opts: HeatmapOptions = {},
 ): Promise<DayCount[]> {
   validateCwd(cwd);
-  if (opts.author !== undefined && opts.author.trim() === "") {
+  // Trim the override: a padded value must still match %aE exactly afterwards.
+  const trimmedAuthor = opts.author?.trim();
+  if (opts.author !== undefined && trimmedAuthor === "") {
     invalidInput("author must not be empty");
   }
   const days = opts.sinceDays ?? 365;
   if (!Number.isInteger(days) || days < 1) {
     invalidInput("sinceDays must be a positive integer");
   }
-  const author = opts.author ?? (await resolveAuthor(cwd, opts.signal));
+  const author = trimmedAuthor ?? (await resolveAuthor(cwd, opts.signal));
   const args = ["log", "--all", "--format=%aE%x00%aI%x00", `--since=${days} days ago`];
   const { stdout } = await runGit(args, { cwd, signal: opts.signal });
   const command = `git ${args.join(" ")}`;
@@ -449,12 +457,19 @@ export async function getWorktrees(
             break; // unknown keys ignored: forward-compatible (§4.3)
         }
       }
-      if (path === null || head === null) {
-        throw new Error(`worktree record missing required keys: ${JSON.stringify(record)}`);
+      // `worktree <path>` is required on every record. `HEAD <h>` is required
+      // except on bare repos: their porcelain record is just
+      // "worktree <path>\nbare\n" (no HEAD line), and the model's head is a
+      // plain string, so bare records carry head: "".
+      if (path === null) {
+        throw new Error(`worktree record missing "worktree" key: ${JSON.stringify(record)}`);
+      }
+      if (head === null && !bare) {
+        throw new Error(`worktree record missing "HEAD" key: ${JSON.stringify(record)}`);
       }
       entries.push({
         path,
-        head,
+        head: head ?? "",
         branch: detached ? null : branch,
         detached,
         bare,

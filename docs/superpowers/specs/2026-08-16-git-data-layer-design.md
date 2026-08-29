@@ -104,9 +104,11 @@ function getWorktrees(cwd: string, opts?: WorktreeOptions): Promise<WorktreeInfo
 
 When `author` is omitted, `getCommitHeatmap` first runs
 `git config --get user.email` and uses that exact email as the private-wall
-identity. A missing or empty configured email raises `identity-not-configured`;
-the API never silently changes the default to all authors. Tests may pass an
-explicit author to avoid depending on host configuration.
+identity. An explicit `author` override is trimmed of leading/trailing
+whitespace before use, then matched exactly. A missing or empty configured
+email raises `identity-not-configured`; the API never silently changes the
+default to all authors. Tests may pass an explicit author to avoid depending
+on host configuration.
 
 Result-shape contracts:
 
@@ -121,8 +123,12 @@ Result-shape contracts:
 ## 4. Commands and parsing
 
 All commands run with `env` untouched except as tests override it (§7), and
-never with a pager: the runner passes `env: { ...process.env, GIT_PAGER: "cat" }`
-so nothing blocks on a TTY.
+never with a pager: the runner passes
+`env: { ...process.env, GIT_PAGER: "cat", LC_ALL: "C" }` so nothing blocks on
+a TTY and stderr diagnostics stay English regardless of host locale — the
+§5 classification patterns (`not a git repository`) must not break on a
+localized git. `LC_ALL` is set *after* the caller env spread, so it cannot
+be overridden.
 
 ### 4.1 Heatmap
 
@@ -192,7 +198,11 @@ each record is `worktree <path>`. Parse per record:
 | `prunable ...` | `prunable: true`                                 |
 
 Keys absent ⇒ boolean `false`. Unknown keys are ignored (forward-compatible
-with new git versions). `--porcelain` is git's stability guarantee: field
+with new git versions). One shape exception: a bare repo's record is just
+`worktree <path>` + `bare` — no `HEAD` line — and is accepted with
+`head: ""` (the model keeps `head` a required string). Every other record
+must carry non-empty `worktree` and `HEAD` lines or the parser raises
+`parse-error`. `--porcelain` is git's stability guarantee: field
 keys will not be renamed and new keys are append-only.
 
 ## 5. Error semantics
@@ -243,8 +253,12 @@ actionable ("git not found on PATH" vs "not a git repository").
 - Default timeout: **5000 ms** per git invocation, overridable per call site
   inside `runGit` (not part of the public options — operators tune it, users
   of the API don't).
-- Mechanism: `setTimeout` armed at spawn; on fire, `child.kill("SIGKILL")`
-  and reject with `GitDataError({ code: "timeout" })`. `SIGTERM` is not
+- Mechanism: `setTimeout` armed at spawn; on fire, the handler first checks
+  `child.exitCode`/`child.signalCode` — if the child already exited (its
+  `close` event is imminent), the timer stands down and `close` settles the
+  invocation with the real exit code, so a completed run is never misreported
+  as a timeout. Otherwise `child.kill("SIGKILL")` and reject with
+  `GitDataError({ code: "timeout" })`. `SIGTERM` is not
   attempted first — `git log`/`worktree list` are read-only and
   prompt-kill-safe, and a two-stage kill just delays a hung process's
   rejection.
@@ -348,7 +362,8 @@ Stages land as separate commits in that order.
   `let`/`Map`/`WeakMap` outside function scope finds none (parsers' local
   `Map`s are fine).
 - Commands match §4 exactly: `%aE/%aI` NUL-pair heatmap with `--all`,
-  NUL-separated topology format, `--porcelain` worktrees, `GIT_PAGER=cat`
-  env on every spawn.
+  NUL-separated topology format, `--porcelain` worktrees, and
+  `GIT_PAGER=cat` + `LC_ALL=C` env on every spawn (the latter forced after
+  caller env).
 - Nothing from §8 (caching, TUI imports, commit-detail queries, git writes
   outside tests, shell interpolation) is present.
