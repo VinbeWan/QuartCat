@@ -3,6 +3,18 @@
 Date: 2026-08-17
 Status: Implemented and verified.
 
+> **Update 2026-08-29 — solo direct-main mode.** The repo is maintained
+> solo with direct pushes to `main` (AGENTS.md integration workflow). The
+> §7 required-PR-review and required-status-check gates are **no longer
+> applied** (verified via `gh api .../branches/main/protection`: neither
+> `required_status_checks` nor `required_pull_request_reviews` is set).
+> Still in force: `enforce_admins`, `required_linear_history`,
+> `allow_force_pushes: false`, `allow_deletions: false`,
+> `required_conversation_resolution`. The `CI` workflow is post-push
+> verification: it runs on `push` to `main` **and `feat/**`**, on PRs if
+> any are opened, and on manual dispatch — it is no longer a merge gate.
+> §7 below is kept as the historical v1 design.
+
 ## 1. Context
 
 QuartCat is a pure npm plugin for the opencode TUI. It currently has no

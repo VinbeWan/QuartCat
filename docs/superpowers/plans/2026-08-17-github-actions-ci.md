@@ -367,3 +367,5 @@ Expected: clean tree; `feat/git-data-layer` equals `origin/feat/git-data-layer`,
 - No `protection.json`, tokens, or secrets anywhere in the repo or its history.
 
 **Status 2026-08-17: all Tasks 1–4 executed and all Done criteria met** — §9 acceptance 1–5 passed; protection live on `main`; PR #1 CI green.
+
+**Update 2026-08-29:** the repo switched to solo direct-main integration (AGENTS.md). The Task 3 review/required-check gates on `main` were retired (verified live: no `required_status_checks`, no `required_pull_request_reviews`; enforce-admins/linear-history/no-force-push remain). CI (`ci.yml`) now runs on `push` to `main` and `feat/**` as post-push verification, plus PR and manual dispatch; it is not a merge gate. See the design doc's Update 2026-08-29 note.
