@@ -89,8 +89,11 @@ function runGit(args: string[], run: RunGitOptions): Promise<RunGitResult> {
       env: { ...process.env, ...run.env, GIT_PAGER: "cat" },
     });
 
-    let stdout = "";
-    let stderr = "";
+    // Multibyte UTF-8 sequences (e.g. CJK commit subjects) can be split across
+    // pipe-read boundaries; decode once from complete buffers, never per chunk.
+    const stdoutChunks: Buffer[] = [];
+    const stderrChunks: Buffer[] = [];
+    const decode = (chunks: Buffer[]): string => Buffer.concat(chunks).toString("utf8");
     let settled = false;
     let timedOut = false;
     let aborted = false;
@@ -115,7 +118,7 @@ function runGit(args: string[], run: RunGitOptions): Promise<RunGitResult> {
       code: number | null,
       spawnErr?: NodeJS.ErrnoException,
     ): GitDataError | null => {
-      const trimmed = stderr.trim();
+      const trimmed = decode(stderrChunks).trim();
       if (spawnErr?.code === "ENOENT") {
         return new GitDataError({
           code: "git-not-found",
@@ -172,7 +175,7 @@ function runGit(args: string[], run: RunGitOptions): Promise<RunGitResult> {
     const settleTermination = (code: number | null, spawnErr?: NodeJS.ErrnoException): void => {
       const err = classifyTermination(code, spawnErr);
       if (err) finish(err);
-      else finish({ stdout, stderr: stderr.trim() });
+      else finish({ stdout: decode(stdoutChunks), stderr: decode(stderrChunks).trim() });
     };
 
     const timer = setTimeout(() => {
@@ -197,10 +200,10 @@ function runGit(args: string[], run: RunGitOptions): Promise<RunGitResult> {
     });
 
     child.stdout.on("data", (chunk: Buffer) => {
-      stdout += chunk.toString("utf8");
+      stdoutChunks.push(chunk);
     });
     child.stderr.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf8");
+      stderrChunks.push(chunk);
     });
 
     child.on("close", (code) => {

@@ -67,7 +67,9 @@ function commit(dir: string, message: string, authorIso: string, env: NodeJS.Pro
 
 afterEach(() => {
   for (const dir of dirs.splice(0)) {
-    rmSync(dir, { recursive: true, force: true });
+    // Windows: AV/indexer briefly locks .git files; default maxRetries is 0,
+    // which turns a transient lock into a spurious test failure.
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
