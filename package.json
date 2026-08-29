@@ -22,7 +22,7 @@
   "scripts": {
     "clean:dist": "bun -e \"import { rmSync } from 'node:fs'; rmSync('dist', { recursive: true, force: true })\"",
     "build:plugin": "bun build src/index.ts src/tui.ts --outdir dist --target node --format esm --external @opencode-ai/plugin --external @opencode-ai/plugin/tui --external @opentui/core --external @opentui/solid",
-    "build": "bun run clean:dist && bun run build:plugin && tsc --emitDeclarationOnly",
+    "build": "bun run clean:dist && bun run build:plugin && tsc --emitDeclarationOnly -p tsconfig.build.json",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "dev": "bun run build && opencode",

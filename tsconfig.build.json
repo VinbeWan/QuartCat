@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  // Declaration emit ships only what the package actually contains today:
+  // the two entry modules. src/git.ts is not yet imported by an entry
+  // (bun build bundles entries only), so its .d.ts would ship without a
+  // matching .js; test files never belong in the package. REMOVE both
+  // excludes when TUI wiring imports ./git — tsc will fail the emit until
+  // then, which is the reminder.
+  "exclude": ["src/git.ts", "src/git.test.ts"]
+}
